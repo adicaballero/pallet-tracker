@@ -250,7 +250,7 @@ async function identifyPhoto(file){
     let err = data && data.error;
     if (error){ try { const b = await error.context.json(); err = b.error || 'ai_error'; } catch(x){ err = (error.context && error.context.status === 404) ? 'not_deployed' : 'network'; } }
     if (err || !data || !data.product){
-      msg = { no_key: 'Photo ID needs your Anthropic API key added in Supabase (Edge Functions > Secrets).', bad_key: 'The Anthropic API key in Supabase was rejected. Check it in Edge Functions > Secrets.', not_deployed: "Photo ID isn't set up yet in Supabase.", busy: 'The AI is busy. Try again in a moment.', network: "Couldn't reach photo ID. Check your connection." }[err] || "Couldn't identify that photo. Try again closer, with the printed side in frame.";
+      msg = { signed_out: 'Your sign-in expired. Sign out and back in, then try again.', no_key: 'Photo ID needs your Anthropic API key added in Supabase (Edge Functions > Secrets).', bad_key: 'The Anthropic API key in Supabase was rejected. Check it in Edge Functions > Secrets.', not_deployed: "Photo ID isn't set up yet in Supabase.", busy: 'The AI is busy. Try again in a moment.', network: "Couldn't reach photo ID. Check your connection." }[err] || "Couldn't identify that photo. Try again closer, with the printed side in frame.";
     } else {
       const g = data.product;
       const p = { title: g.name, brand: g.brand || null, retail_low: +g.retail_low || null, retail_high: +g.retail_high || null, category: g.category || null, source: 'photo' };
