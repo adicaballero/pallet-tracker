@@ -85,6 +85,14 @@ Lots of overstock boxes only carry the seller's own code (like `MI-GZ-2164N-GD`)
 
 Photo ID setup (once): `supabase/functions/identify-box/index.ts` is deployed as the Edge Function `identify-box`. It needs one secret in Supabase > Edge Functions > Secrets: `ANTHROPIC_API_KEY`, from console.anthropic.com.
 
+### Stock photos
+
+After **Identify from photo**, the app searches Google Images for the product and shows up to 8 thumbnails. Tap the one that matches. **Find stock photo** does the same any time, and **Change photo** on an item's page swaps it later. If a store blocks its full-size image, the app keeps Google's smaller copy instead.
+
+Setup (once): Edge Function `find-photo` (`supabase/functions/find-photo/index.ts`) plus one secret, `SERPER_API_KEY`, from serper.dev. The first 2,500 searches are free.
+
+Stock photos belong to whoever took them. They're great for identifying and organizing. For listings, your own photos of the actual item are safer and usually sell better.
+
 ### Already set up before this update?
 
 1. Supabase > SQL Editor > New query. Paste `supabase/upgrade-1-online-lookup.sql` and Run.

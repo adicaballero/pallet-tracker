@@ -160,7 +160,8 @@ function openItem(id, refresh){
   <div class="kv"><div><small>Left</small><b class="num">${l} of ${+it.qty||0}</b></div><div><small>Cost each</small><b class="num">${money(uc)}</b></div><div><small>Asking</small><b class="num">${it.list_price > 0 ? money0(it.list_price) : '–'}</b></div></div>
   ${it.notes ? `<div class="preview">${esc(it.notes)}</div>` : ''}
   <div class="row">${l > 0 ? `<button class="btn pri" data-sale="${esc(id)}">Record sale</button>` : ''}<button class="btn" data-label="${esc(id)}">Label</button><button class="btn" data-edititem="${esc(id)}">Edit</button></div>
-  <button class="btn" data-addunit="${esc(id)}">+1 unit found (same item)</button>
+  <div class="row"><button class="btn" data-addunit="${esc(id)}">+1 unit found</button><button class="btn" data-stockitem="${esc(id)}">${img ? 'Change photo' : 'Find stock photo'}</button></div>
+  <div id="d_pics"></div>
   <div class="sec" style="margin:4px 0 0">Sales</div>
   <div class="list">${sales.length ? sales.map(s => `<div class="li plain"><b class="num">${money(s.price)}${(+s.qty||0)>1 ? ' for ' + (+s.qty) : ''}</b><span class="r"><button class="btn ghost" style="min-height:36px;padding:4px 10px" data-delsale="${esc(s.id)}">Undo</button></span><small>${esc(fmtDate(s.sold_on))} · ${esc(s.channel)}${+s.fees ? ' · fees ' + money(s.fees) : ''}</small></div>`).join('') : '<div class="empty">Not sold yet.</div>'}</div>`, {kind:'item', id});
   if (refresh) $('#sheet').scrollTop = st;
@@ -190,8 +191,12 @@ function openItemForm(opts){
   <form id="itemform" class="in" style="gap:12px">
     <div id="f_note">${NOTES[opts.lookup] || ''}</div>
     <div id="f_prod"></div>
-    <label class="btn dark" for="f_photo" id="f_photobtn" style="text-align:center">Identify from photo</label>
+    <div class="row">
+      <label class="btn dark" for="f_photo" id="f_photobtn" style="text-align:center">Identify from photo</label>
+      <button type="button" class="btn" data-act="stockform">Find stock photo</button>
+    </div>
     <input id="f_photo" type="file" accept="image/*" capture="environment" hidden>
+    <div id="f_pics"></div>
     <div id="f_search" class="links"></div>
     <div class="row" style="align-items:flex-end"><label class="field" style="flex:3 1 180px"><span>Barcode</span><input id="f_code" value="${esc(code)}" ${opts.generate ? 'placeholder="Made automatically for this pallet"' : ''} autocomplete="off"></label>
       <button type="button" class="btn" data-act="relookup" style="flex:0 0 auto${canLook(code) && opts.lookup !== 'found' ? '' : ';display:none'}">Look up online</button></div>
@@ -223,6 +228,61 @@ function renderSearch(){
     <a href="https://www.google.com/search?q=${e}" target="_blank" rel="noopener">Google</a>
     <a href="${amazon}" target="_blank" rel="noopener">Amazon</a>
     <a href="https://www.walmart.com/search?q=${e}" target="_blank" rel="noopener">Walmart</a>`;
+}
+
+/* ---------- stock photos (Google Images via the find-photo function) ---------- */
+const PHOTO_ERR = { signed_out: 'Your sign-in expired. Sign out and back in.', no_key: 'Stock photos need your Serper key added in Supabase (Edge Functions > Secrets, name SERPER_API_KEY).', bad_key: 'The Serper key in Supabase was rejected. Check it in Edge Functions > Secrets.', busy: 'Photo search is busy. Try again in a moment.', not_deployed: "Stock photo search isn't set up yet in Supabase.", bad_query: 'Add a name first, then search.' };
+let photoTicket = 0;
+async function findPhotos(q, box, onPick){
+  if (!box) return;
+  q = String(q || '').trim();
+  if (q.length < 3){ box.innerHTML = `<div class="note">${esc(PHOTO_ERR.bad_query)}</div>`; return; }
+  const t = ++photoTicket;
+  box.innerHTML = '<div class="note">Searching for photos…</div>';
+  let photos = null, err = '';
+  try {
+    const { data, error } = await sb.functions.invoke('find-photo', { body: { q } });
+    if (error){ try { err = (await error.context.json()).error || 'search_error'; } catch(x){ err = (error.context && error.context.status === 404) ? 'not_deployed' : 'network'; } }
+    else photos = data && data.photos;
+  } catch(e){ err = 'network'; }
+  if (t !== photoTicket || !box.isConnected) return;
+  if (err || !photos){ box.innerHTML = `<div class="note">${esc(PHOTO_ERR[err] || "Couldn't search for photos. Check your connection.")}</div>`; return; }
+  if (!photos.length){ box.innerHTML = '<div class="note">No photos found for that name. Try a shorter or more general name.</div>'; return; }
+  box.innerHTML = `<div class="muted" style="font-size:14px;margin-bottom:6px">Tap the one that matches your item:</div>
+    <div class="pics">${photos.map((p, i) => `<button type="button" class="pic" data-pick="${i}" title="${esc(p.title)}"><img src="${esc(p.thumb)}" alt="" referrerpolicy="no-referrer" loading="lazy"><small>${esc(p.site)}</small></button>`).join('')}</div>
+    <button type="button" class="btn ghost" data-act="nopic" style="margin-top:8px;width:100%">None of these</button>`;
+  box._photos = photos; box._onPick = onPick;
+}
+// Prefer the full-size image; fall back to Google's thumbnail if the store blocks it.
+function bestUrl(p){
+  return new Promise(res => {
+    const im = new Image(); im.referrerPolicy = 'no-referrer';
+    const done = ok => { clearTimeout(to); res(ok ? p.url : p.thumb); };
+    const to = setTimeout(() => done(false), 5000);
+    im.onload = () => done(im.naturalWidth > 50); im.onerror = () => done(false);
+    im.src = p.url;
+  });
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-pick]'); if (!b) return;
+  const box = b.closest('#f_pics, #d_pics'); if (!box || !box._photos) return;
+  const p = box._photos[+b.dataset.pick]; if (!p) return;
+  box.innerHTML = '<div class="note">Saving photo…</div>';
+  const url = await bestUrl(p);
+  box.innerHTML = ''; box._onPick && box._onPick(url);
+});
+
+function formStockSearch(){
+  if (!S.sheet || S.sheet.kind !== 'itemform') return;
+  const name = $('#f_name').value.trim(), brand = $('#f_brand').value.trim(), code = $('#f_code').value.trim();
+  const q = name ? [brand, name].filter(Boolean).join(' ') : (/^P\d+-\d+$/.test(code) ? '' : code);
+  const ticket = S.sheet;
+  findPhotos(q, $('#f_pics'), url => {
+    if (S.sheet !== ticket) return;
+    const p = { ...(S.sheet.product || { title: $('#f_name').value.trim(), brand: $('#f_brand').value.trim() || null }), image_url: url };
+    applyProduct(p, false);
+    toast('Photo added. Save the item to keep it.');
+  });
 }
 
 /* ---------- AI photo ID ---------- */
@@ -259,6 +319,7 @@ async function identifyPhoto(file){
       renderSearch();
       cls = 'ok';
       msg = `Identified from your photo${g.confidence === 'low' ? ' (low confidence, double-check it)' : g.confidence === 'medium' ? ' (fairly sure)' : ''}. Retail price is an AI estimate. Check, then save.`;
+      setTimeout(formStockSearch, 0);   // go find stock photos for what the AI saw
     }
   } catch(e){ msg = "Couldn't read that photo. Try again."; }
   if (S.sheet !== ticket) return;
@@ -657,6 +718,19 @@ document.addEventListener('click', async e => {
   if (d.act === 'csv-sales'){ saveCsv('sales'); return; }
   if (d.act === 'refresh'){ loadEverything(); return; }
   if (d.act === 'relookup'){ relookup(b); return; }
+  if (d.act === 'stockform'){ formStockSearch(); return; }
+  if (d.act === 'nopic'){ const box = b.closest('#f_pics, #d_pics'); if (box) box.innerHTML = ''; return; }
+  if (d.stockitem){
+    const it = S.items.get(d.stockitem); if (!it) return;
+    findPhotos([it.brand, it.name].filter(Boolean).join(' ') || it.code, $('#d_pics'), async url => {
+      const r = await sb.from('items').update({ image_url: url }).eq('id', it.id).select().single();
+      if (r.error){ dbErr(r.error); return; }
+      S.items.set(r.data.id, r.data);
+      if (!/^P\d+-\d+$/.test(it.code)) { try { await sb.from('products').update({ image_url: url }).eq('upc', it.code); } catch(x){} }
+      toast('Photo saved'); render();
+    });
+    return;
+  }
   if (d.act === 'signout'){ await sb.auth.signOut(); return; }
   if (d.item){ openItem(d.item); return; }
   if (d.sale){ openSaleForm(d.sale); return; }
