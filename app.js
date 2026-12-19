@@ -179,7 +179,9 @@ function openItemForm(opts){
   const code = it ? it.code : (opts.code || '');
   const NOTES = {
     found: '<div class="note ok">Found online. Check the details, then save.</div>',
-    notfound: '<div class="note">Not found online. Add the details below.</div>',
+    known: '<div class="note ok">You\'ve logged this code before. Details filled in from then.</div>',
+    seller: "<div class=\"note\">This is a seller's own code, not a store barcode, so no database has it. Tap <b>Identify from photo</b> and snap the box.</div>",
+    notfound: '<div class="note">Not found online. Tap <b>Identify from photo</b> and snap the box, or add the details below.</div>',
     limit: '<div class="note">Free online lookups are used up for today. Add the details below.</div>',
     error: "<div class=\"note\">Couldn't reach the lookup service. Add the details below.</div>"
   };
@@ -188,6 +190,9 @@ function openItemForm(opts){
   <form id="itemform" class="in" style="gap:12px">
     <div id="f_note">${NOTES[opts.lookup] || ''}</div>
     <div id="f_prod"></div>
+    <label class="btn dark" for="f_photo" id="f_photobtn" style="text-align:center">Identify from photo</label>
+    <input id="f_photo" type="file" accept="image/*" capture="environment" hidden>
+    <div id="f_search" class="links"></div>
     <div class="row" style="align-items:flex-end"><label class="field" style="flex:3 1 180px"><span>Barcode</span><input id="f_code" value="${esc(code)}" ${opts.generate ? 'placeholder="Made automatically for this pallet"' : ''} autocomplete="off"></label>
       <button type="button" class="btn" data-act="relookup" style="flex:0 0 auto${canLook(code) && opts.lookup !== 'found' ? '' : ';display:none'}">Look up online</button></div>
     <label class="field"><span>What is it</span><input id="f_name" value="${esc(it ? it.name : '')}" placeholder="e.g. Adjustable dumbbell set"></label>
@@ -202,7 +207,63 @@ function openItemForm(opts){
   </form>`, {kind:'itemform', opts, product:null});
   const existing = it && (it.image_url || it.retail_low || it.retail_high) ? { title: it.name, brand: it.brand, image_url: it.image_url, retail_low: it.retail_low, retail_high: it.retail_high } : null;
   applyProduct(opts.product || existing, !it);
-  if (!it && opts.lookup !== 'found') setTimeout(() => $('#f_name') && $('#f_name').focus(), 60);
+  renderSearch();
+  if (!it && !opts.product && !/seller|notfound/.test(opts.lookup || '')) setTimeout(() => $('#f_name') && $('#f_name').focus(), 60);
+}
+
+/* ---------- search links: Google, Amazon, Walmart ---------- */
+function renderSearch(){
+  const box = $('#f_search'); if (!box) return;
+  const name = ($('#f_name') && $('#f_name').value.trim()) || '', code = ($('#f_code') && $('#f_code').value.trim()) || '';
+  const q = name || (/^P\d+-\d+$/.test(code) ? '' : code);
+  if (!q){ box.innerHTML = ''; return; }
+  const e = encodeURIComponent(q);
+  const amazon = /^B0[A-Z0-9]{8}$/i.test(q) ? 'https://www.amazon.com/dp/' + e : 'https://www.amazon.com/s?k=' + e;
+  box.innerHTML = `<span class="muted">Search ${name ? 'this name' : 'this code'}:</span>
+    <a href="https://www.google.com/search?q=${e}" target="_blank" rel="noopener">Google</a>
+    <a href="${amazon}" target="_blank" rel="noopener">Amazon</a>
+    <a href="https://www.walmart.com/search?q=${e}" target="_blank" rel="noopener">Walmart</a>`;
+}
+
+/* ---------- AI photo ID ---------- */
+async function shrinkPhoto(file){
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const s = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.82).split(',')[1];
+  } finally { URL.revokeObjectURL(url); }
+}
+async function identifyPhoto(file){
+  const btn = $('#f_photobtn'), note = $('#f_note');
+  if (!btn || !S.sheet || S.sheet.kind !== 'itemform') return;
+  const ticket = S.sheet;
+  btn.textContent = 'Reading the box…'; btn.style.pointerEvents = 'none';
+  note.innerHTML = '<div class="note">Looking at your photo. This takes a few seconds.</div>';
+  let msg = '', cls = '';
+  try {
+    const image = await shrinkPhoto(file);
+    const { data, error } = await sb.functions.invoke('identify-box', { body: { image, media_type: 'image/jpeg' } });
+    if (S.sheet !== ticket) return;
+    let err = data && data.error;
+    if (error){ try { const b = await error.context.json(); err = b.error || 'ai_error'; } catch(x){ err = (error.context && error.context.status === 404) ? 'not_deployed' : 'network'; } }
+    if (err || !data || !data.product){
+      msg = { no_key: 'Photo ID needs your Anthropic API key added in Supabase (Edge Functions > Secrets).', bad_key: 'The Anthropic API key in Supabase was rejected. Check it in Edge Functions > Secrets.', not_deployed: "Photo ID isn't set up yet in Supabase.", busy: 'The AI is busy. Try again in a moment.', network: "Couldn't reach photo ID. Check your connection." }[err] || "Couldn't identify that photo. Try again closer, with the printed side in frame.";
+    } else {
+      const g = data.product;
+      const p = { title: g.name, brand: g.brand || null, retail_low: +g.retail_low || null, retail_high: +g.retail_high || null, category: g.category || null, source: 'photo' };
+      applyProduct(p, true);
+      if (g.details && !$('#f_notes').value.trim()) $('#f_notes').value = g.details;
+      renderSearch();
+      cls = 'ok';
+      msg = `Identified from your photo${g.confidence === 'low' ? ' (low confidence, double-check it)' : g.confidence === 'medium' ? ' (fairly sure)' : ''}. Retail price is an AI estimate. Check, then save.`;
+    }
+  } catch(e){ msg = "Couldn't read that photo. Try again."; }
+  if (S.sheet !== ticket) return;
+  note.innerHTML = `<div class="note ${cls}">${esc(msg)}</div>`;
+  btn.textContent = 'Identify from photo'; btn.style.pointerEvents = '';
 }
 
 function applyProduct(p, fill){
@@ -211,7 +272,7 @@ function applyProduct(p, fill){
   const box = $('#f_prod'); if (!box) return;
   if (!p){ box.innerHTML = ''; return; }
   const img = safeImg(p.image_url), rt = retailText(p.retail_low, p.retail_high), sp = suggestPrice(p);
-  box.innerHTML = `<div class="prod">${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" data-hide="1">` : '<div class="th" style="width:72px;height:72px"></div>'}<div><b>${esc(p.title || '')}</b>${p.brand ? `<small>${esc(p.brand)}</small>` : ''}${rt ? `<small>Retail ${esc(rt)}${sp ? ` · suggested ${money0(sp)} (${pct()}%)` : ''}</small>` : ''}</div></div>`;
+  box.innerHTML = `<div class="prod">${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" data-hide="1">` : '<div class="th" style="width:72px;height:72px"></div>'}<div><b>${esc(p.title || '')}</b>${p.brand ? `<small>${esc(p.brand)}</small>` : ''}${rt ? `<small>${p.source === 'photo' ? 'Est. retail' : 'Retail'} ${esc(rt)}${sp ? ` · suggested ${money0(sp)} (${pct()}%)` : ''}</small>` : ''}</div></div>`;
   if (fill){
     if (!$('#f_name').value.trim() && p.title) $('#f_name').value = p.title;
     if (!$('#f_brand').value.trim() && p.brand) $('#f_brand').value = p.brand;
@@ -224,8 +285,8 @@ function applyProduct(p, fill){
 // Every hit is cached, so a product is only looked up online once, ever, across both phones.
 function fetchTimeout(url, ms){ const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return fetch(url, { signal: c.signal, headers: { Accept: 'application/json' } }).finally(() => clearTimeout(t)); }
 async function onlineLookup(code){
-  if (!/^\d{8,14}$/.test(code)) return { status: 'skip' };
-  try { const c = await sb.from('products').select('*').eq('upc', code).maybeSingle(); if (c.data && c.data.title) return { status: 'found', p: c.data }; } catch(e){}
+  try { const c = await sb.from('products').select('*').eq('upc', code).maybeSingle(); if (c.data && c.data.title) return { status: c.data.source === 'upcitemdb' ? 'found' : 'known', p: c.data }; } catch(e){}
+  if (!/^\d{8,14}$/.test(code)) return { status: 'seller' };
   let json = null, status = 0;
   try {
     const r = await fetchTimeout('https://api.upcitemdb.com/prod/trial/lookup?upc=' + encodeURIComponent(code), 9000);
@@ -414,13 +475,13 @@ function lookup(code){
     return;
   }
   if (!S.pallets.size){ if (msg) msg.textContent = 'New barcode. Add a pallet first.'; openItemForm({code}); return; }
-  if (!/^\d{8,14}$/.test(code)){ if (msg) msg.textContent = 'New code. Add it.'; openItemForm({code}); return; }
+  if (/^P\d+-\d+$/.test(code)){ if (msg) msg.textContent = 'New code. Add it.'; openItemForm({code}); return; }
   if (msg) msg.textContent = 'New barcode. Looking it up…';
   const ticket = {kind:'busy', code};
   openSheet(`${head('New barcode')}<div class="muted">Looking up ${esc(code)} online…</div>`, ticket);
   onlineLookup(code).then(r => {
     if (S.sheet !== ticket) return;                     // closed or moved on
-    if (msg) msg.textContent = r.status === 'found' ? 'Found online.' : 'Not found online. Add the details.';
+    if (msg) msg.textContent = r.status === 'found' ? 'Found online.' : r.status === 'known' ? 'Seen this code before.' : 'Not found online. Snap the box to identify it.';
     openItemForm({code, product: r.p || null, lookup: r.status});
   });
 }
@@ -495,6 +556,10 @@ async function submitItem(f){
       if (r.error) throw r.error; row = r.data;
     }
     S.items.set(row.id, row);
+    // Remember this code -> product, so the next box with the same code fills in by itself (any pallet, either phone).
+    if (!generated && !/^P\d+-\d+$/.test(code)){
+      try { await sb.from('products').upsert({ upc: code, title: name, brand: data.brand, image_url: data.image_url, retail_low: data.retail_low, retail_high: data.retail_high, category: pr.category || null, source: pr.source === 'upcitemdb' ? 'upcitemdb' : (pr.source || 'manual'), looked_up_at: new Date().toISOString() }); } catch(x){}
+    }
     ls.set('pt.lastPallet', pid); if (data.location) ls.set('pt.lastLoc', data.location);
     toast(it ? 'Saved' : 'Added ' + code); render();
     if (!it && generated) openLabel(row.id); else openItem(row.id);
@@ -628,10 +693,12 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q'){ S.q = e.target.value; render(); }
   if (/^s_(qty|price|fees)$/.test(e.target.id)) salePreview();
   if (e.target.id === 'f_code'){ const b = document.querySelector('[data-act=relookup]'); if (b) b.style.display = /^\d{8,14}$/.test(e.target.value.trim()) ? '' : 'none'; }
+  if (e.target.id === 'f_code' || e.target.id === 'f_name'){ clearTimeout(window.__rs); window.__rs = setTimeout(renderSearch, 300); }
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'pf'){ S.pf = e.target.value; render(); return; }
   if (e.target.id === 'cam'){ const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) scanPhoto(f); }
+  if (e.target.id === 'f_photo'){ const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) identifyPhoto(f); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.sheet) closeSheet(); });
 

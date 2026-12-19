@@ -75,6 +75,16 @@ When you scan a store barcode (UPC or EAN, all numbers) that isn't in your inven
 - **Free limit:** about 100 lookups a day. When it runs out, the app says so and you type the details by hand. It resets the next day.
 - Editing an item that has no details? Tap **Look up online** next to the barcode.
 
+### Seller codes and AI photo ID
+
+Lots of overstock boxes only carry the seller's own code (like `MI-GZ-2164N-GD`), not a store barcode. No database has those. For any box:
+
+- Tap **Identify from photo** in the item form and snap the printed side of the box. Claude reads it and fills the name, brand, details and an estimated retail range. About 1 to 2 cents per photo, billed to your Anthropic account.
+- **Google / Amazon / Walmart** buttons search the code, or the name once it's filled.
+- Every code you save is remembered. The next box with the same code fills in by itself, on either phone, for free.
+
+Photo ID setup (once): `supabase/functions/identify-box/index.ts` is deployed as the Edge Function `identify-box`. It needs one secret in Supabase > Edge Functions > Secrets: `ANTHROPIC_API_KEY`, from console.anthropic.com.
+
 ### Already set up before this update?
 
 1. Supabase > SQL Editor > New query. Paste `supabase/upgrade-1-online-lookup.sql` and Run.
