@@ -75,6 +75,11 @@ create policy team_all on public.pallets for all to authenticated using (true) w
 create policy team_all on public.items   for all to authenticated using (true) with check (true);
 create policy team_all on public.sales   for all to authenticated using (true) with check (true);
 
+-- Newer Supabase projects don't grant table access automatically.
+-- Signed-in users only. Anonymous visitors get nothing.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.pallets, public.items, public.sales, public.products to authenticated;
+
 -- ---------- live updates between phones and laptop ----------
 alter publication supabase_realtime add table public.pallets, public.items, public.sales;
 
@@ -119,3 +124,5 @@ select u.code, u.name, u.date, u.cost, u.units, u.unit_cost,
 from public.v_pallet_unit_cost u
 left join public.sales s on s.pallet_id = u.pallet_id
 group by u.pallet_id, u.code, u.name, u.date, u.cost, u.units, u.unit_cost;
+
+grant select on public.v_pallet_unit_cost, public.v_sales_detail, public.v_stock, public.v_pallet_summary to authenticated;

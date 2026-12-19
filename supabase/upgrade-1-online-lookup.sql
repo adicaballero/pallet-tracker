@@ -22,6 +22,7 @@ create table if not exists public.products (
 alter table public.products enable row level security;
 drop policy if exists team_all on public.products;
 create policy team_all on public.products for all to authenticated using (true) with check (true);
+grant select, insert, update, delete on public.products to authenticated;
 
 -- Refresh the stock view so it carries the new columns.
 drop view if exists public.v_stock;
@@ -36,3 +37,4 @@ from public.items i
 join public.v_pallet_unit_cost u on u.pallet_id = i.pallet_id
 left join public.sales s on s.item_id = i.id
 group by i.id, u.code, u.unit_cost;
+grant select on public.v_stock to authenticated;
