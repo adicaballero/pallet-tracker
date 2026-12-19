@@ -43,6 +43,13 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "method" }, 405);
 
+  // Only signed-in Pallet Tracker users may use this (it costs money per call).
+  const auth = req.headers.get("Authorization") || "";
+  const sbUrl = Deno.env.get("SUPABASE_URL"), anon = Deno.env.get("SUPABASE_ANON_KEY");
+  if (!auth.startsWith("Bearer ") || !sbUrl || !anon) return json({ error: "signed_out" }, 401);
+  const who = await fetch(sbUrl + "/auth/v1/user", { headers: { Authorization: auth, apikey: anon } });
+  if (!who.ok) return json({ error: "signed_out" }, 401);
+
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return json({ error: "no_key" }, 500);
 
