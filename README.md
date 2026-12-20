@@ -54,6 +54,10 @@ Open the link in Safari, sign in, then **File** > **Add to Dock**. It opens as i
 
 ---
 
+## Español
+
+Tap **ES** in the top bar to switch the app to Spanish, and **EN** to switch back. Each phone remembers its own choice. Labels, messages and dates change. Product names, codes and prices stay as they are. The translations live in `i18n.js`. To change a word, edit it there.
+
 ## Day-to-day
 
 - **New pallet first.** Enter the total you paid, delivery included. Codes go P01, P02, P03.

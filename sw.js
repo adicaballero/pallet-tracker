@@ -1,6 +1,6 @@
 // Keeps the app opening fast and offline-tolerant. Bump VERSION after you change files.
-const VERSION = 'pt-v7';
-const SHELL = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/apple-touch-icon.png'];
+const VERSION = 'pt-v8';
+const SHELL = ['./', './index.html', './i18n.js', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

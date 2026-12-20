@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
+<script src="i18n.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700;800&display=swap">
 <style>
@@ -31,7 +32,8 @@ header h1{font-size:22px;font-weight:800;letter-spacing:-.01em}
 header h1 b{color:var(--acc)}
 #sync{margin-left:auto;font-size:13px;color:#b8b0a6;display:flex;align-items:center;gap:6px}
 #sync i{width:8px;height:8px;border-radius:50%;background:#8a8178;display:inline-block}
-#sync.on i{background:#5cc283}#sync.err i{background:#e2553a}
+#sync.on i{background:#5cc283}
+#langbtn{flex:none;min-width:44px;min-height:36px;border-radius:99px;border:1.5px solid rgba(255,255,255,.35);background:transparent;color:#f1ede7;font-weight:800;font-size:14px;letter-spacing:.02em}#sync.err i{background:#e2553a}
 main{max-width:760px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-left))}
 
 .hero{background:var(--acc);color:#fff;border-radius:18px;padding:22px 18px;display:grid;gap:14px}
@@ -124,7 +126,7 @@ body.out nav{display:none}
 </style>
 </head>
 <body class="out">
-<header><h1>Pallet<b>.</b>Tracker</h1><div id="sync"><i></i><span>Starting…</span></div></header>
+<header><h1 data-notr>Pallet<b>.</b>Tracker</h1><div id="sync"><i></i><span>Starting…</span></div><button id="langbtn" type="button">ES</button></header>
 <main id="view"></main>
 <nav id="nav">
 <button data-tab="scan" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>Scan</button>
