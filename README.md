@@ -85,6 +85,11 @@ Lots of overstock boxes only carry the seller's own code (like `MI-GZ-2164N-GD`)
 
 Photo ID setup (once): `supabase/functions/identify-box/index.ts` is deployed as the Edge Function `identify-box`. It needs one secret in Supabase > Edge Functions > Secrets: `ANTHROPIC_API_KEY`, from console.anthropic.com.
 
+### Factory codes: Google + Snap the box
+
+- **Snap the box** (Scan screen): one photo, no barcode scanning. The AI reads the codes printed on the box and identifies the product. If you already have that code, the item opens. If not, the new-item form opens filled in, with stock photos to pick from.
+- **Unknown factory code scanned:** the app Googles the exact code (Edge Function `search-code`, same `SERPER_API_KEY`, 1 credit per new code) and lists store listings that mention it. Tap one to fill the name. A big **Snap the box** button sits on top if nothing matches.
+
 ### Stock photos
 
 After **Identify from photo**, the app searches Google Images for the product and shows up to 8 thumbnails. Tap the one that matches. **Find stock photo** does the same any time, and **Change photo** on an item's page swaps it later. If a store blocks its full-size image, the app keeps Google's smaller copy instead.

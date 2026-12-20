@@ -1,5 +1,5 @@
 // Keeps the app opening fast and offline-tolerant. Bump VERSION after you change files.
-const VERSION = 'pt-v5';
+const VERSION = 'pt-v6';
 const SHELL = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

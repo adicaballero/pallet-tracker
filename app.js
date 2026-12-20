@@ -76,13 +76,17 @@ function viewScan(C){
   const recent = [...S.items.values()].sort((a,b) => ts(b.created_at) - ts(a.created_at)).slice(0,6);
   return `<section class="hero">
     <h2>Scan a box</h2>
-    <p>Point at the barcode. Known items open. New ones get added.</p>
-    <button class="big" data-act="scan">${scanIcon}Start scanner</button>
+    <p>Scan the barcode, or just snap the box. Known items open. New ones get added.</p>
+    <div class="row">
+      <button class="big" data-act="scan" style="flex:1 1 150px">${scanIcon}Scan barcode</button>
+      <label class="big" for="snapcam" id="snapbtn" style="flex:1 1 150px;background:#fff;color:#141210">Snap the box</label>
+    </div>
+    <input id="snapcam" type="file" accept="image/*" capture="environment" hidden>
     <div id="readerwrap"><div id="reader"></div><button class="btn dark" data-act="stopscan">Stop scanner</button></div>
     <div id="scanmsg" aria-live="polite"></div>
     <form id="codeform" class="row"><input id="codein" inputmode="text" autocomplete="off" autocapitalize="characters" placeholder="Type code or use a scanner" aria-label="Barcode"><button class="btn dark" style="flex:0 0 auto">Look up</button></form>
     <div class="row">
-      <label class="btn ghost" for="cam" style="text-align:center">Scan from photo</label>
+      <label class="btn ghost" for="cam" style="text-align:center">Read barcode from a photo</label>
       <button class="btn ghost" data-act="nocode">No barcode? Make a label</button>
     </div>
     <input id="cam" type="file" accept="image/*" capture="environment" hidden>
@@ -181,18 +185,22 @@ function openItemForm(opts){
   const NOTES = {
     found: '<div class="note ok">Found online. Check the details, then save.</div>',
     known: '<div class="note ok">You\'ve logged this code before. Details filled in from then.</div>',
-    seller: "<div class=\"note\">This is a seller's own code, not a store barcode, so no database has it. Tap <b>Identify from photo</b> and snap the box.</div>",
-    notfound: '<div class="note">Not found online. Tap <b>Identify from photo</b> and snap the box, or add the details below.</div>',
+    seller: "<div class=\"note\">Factory code, not in any barcode database. Checking Google below, or tap <b>Snap the box</b>.</div>",
+    notfound: '<div class="note">Not in the barcode database. Checking Google below, or tap <b>Snap the box</b>.</div>',
+    photo: `<div class="note ok">Identified from your photo${esc(opts.conf || '')}. Check the details and the barcode, then save.</div>`,
     limit: '<div class="note">Free online lookups are used up for today. Add the details below.</div>',
     error: "<div class=\"note\">Couldn't reach the lookup service. Add the details below.</div>"
   };
   const canLook = c => /^\d{8,14}$/.test(c);
+  const unknown = !it && /seller|notfound/.test(opts.lookup || '');
   openSheet(`${head(it ? 'Edit item' : 'New item')}
   <form id="itemform" class="in" style="gap:12px">
     <div id="f_note">${NOTES[opts.lookup] || ''}</div>
+    ${unknown ? `<label class="big" for="f_photo" id="f_photobtn" style="background:var(--acc)">${scanIcon}Snap the box</label>` : ''}
+    <div id="f_web"></div>
     <div id="f_prod"></div>
     <div class="row">
-      <label class="btn dark" for="f_photo" id="f_photobtn" style="text-align:center">Identify from photo</label>
+      ${unknown ? '' : '<label class="btn dark" for="f_photo" id="f_photobtn" style="text-align:center">Identify from photo</label>'}
       <button type="button" class="btn" data-act="stockform">Find stock photo</button>
     </div>
     <input id="f_photo" type="file" accept="image/*" capture="environment" hidden>
@@ -212,8 +220,11 @@ function openItemForm(opts){
   </form>`, {kind:'itemform', opts, product:null});
   const existing = it && (it.image_url || it.retail_low || it.retail_high) ? { title: it.name, brand: it.brand, image_url: it.image_url, retail_low: it.retail_low, retail_high: it.retail_high } : null;
   applyProduct(opts.product || existing, !it);
+  if (opts.details && !$('#f_notes').value.trim()) $('#f_notes').value = opts.details;
   renderSearch();
-  if (!it && !opts.product && !/seller|notfound/.test(opts.lookup || '')) setTimeout(() => $('#f_name') && $('#f_name').focus(), 60);
+  if (unknown && code) webSearchCode(code);                 // Google the factory code right away
+  if (opts.lookup === 'photo') setTimeout(formStockSearch, 0); // snapped from Scan screen: find photos
+  if (!it && !opts.product && !unknown) setTimeout(() => $('#f_name') && $('#f_name').focus(), 60);
 }
 
 /* ---------- search links: Google, Amazon, Walmart ---------- */
@@ -296,35 +307,102 @@ async function shrinkPhoto(file){
     return c.toDataURL('image/jpeg', 0.82).split(',')[1];
   } finally { URL.revokeObjectURL(url); }
 }
-async function identifyPhoto(file){
-  const btn = $('#f_photobtn'), note = $('#f_note');
-  if (!btn || !S.sheet || S.sheet.kind !== 'itemform') return;
-  const ticket = S.sheet;
-  btn.textContent = 'Reading the box…'; btn.style.pointerEvents = 'none';
-  note.innerHTML = '<div class="note">Looking at your photo. This takes a few seconds.</div>';
-  let msg = '', cls = '';
+// Sends one box photo to the AI. Returns { p, g } on success or { msg } on failure.
+async function callIdentify(file){
   try {
     const image = await shrinkPhoto(file);
     const { data, error } = await sb.functions.invoke('identify-box', { body: { image, media_type: 'image/jpeg' } });
-    if (S.sheet !== ticket) return;
     let err = data && data.error;
     if (error){ try { const b = await error.context.json(); err = b.error || 'ai_error'; } catch(x){ err = (error.context && error.context.status === 404) ? 'not_deployed' : 'network'; } }
     if (err || !data || !data.product){
-      msg = { signed_out: 'Your sign-in expired. Sign out and back in, then try again.', no_key: 'Photo ID needs your Anthropic API key added in Supabase (Edge Functions > Secrets).', bad_key: 'The Anthropic API key in Supabase was rejected. Check it in Edge Functions > Secrets.', not_deployed: "Photo ID isn't set up yet in Supabase.", busy: 'The AI is busy. Try again in a moment.', network: "Couldn't reach photo ID. Check your connection." }[err] || "Couldn't identify that photo. Try again closer, with the printed side in frame.";
-    } else {
-      const g = data.product;
-      const p = { title: g.name, brand: g.brand || null, retail_low: +g.retail_low || null, retail_high: +g.retail_high || null, category: g.category || null, source: 'photo' };
-      applyProduct(p, true);
-      if (g.details && !$('#f_notes').value.trim()) $('#f_notes').value = g.details;
-      renderSearch();
-      cls = 'ok';
-      msg = `Identified from your photo${g.confidence === 'low' ? ' (low confidence, double-check it)' : g.confidence === 'medium' ? ' (fairly sure)' : ''}. Retail price is an AI estimate. Check, then save.`;
-      setTimeout(formStockSearch, 0);   // go find stock photos for what the AI saw
+      return { msg: { signed_out: 'Your sign-in expired. Sign out and back in, then try again.', no_key: 'Photo ID needs your Anthropic API key added in Supabase (Edge Functions > Secrets).', bad_key: 'The Anthropic API key in Supabase was rejected. Check it in Edge Functions > Secrets.', not_deployed: "Photo ID isn't set up yet in Supabase.", busy: 'The AI is busy. Try again in a moment.', network: "Couldn't reach photo ID. Check your connection." }[err] || "Couldn't identify that photo. Try again closer, with the printed side in frame." };
     }
-  } catch(e){ msg = "Couldn't read that photo. Try again."; }
+    const g = data.product;
+    return { g, p: { title: g.name, brand: g.brand || null, retail_low: +g.retail_low || null, retail_high: +g.retail_high || null, category: g.category || null, source: 'photo' } };
+  } catch(e){ return { msg: "Couldn't read that photo. Try again." }; }
+}
+const confText = g => g.confidence === 'low' ? ' (low confidence, double-check it)' : g.confidence === 'medium' ? ' (fairly sure)' : '';
+
+async function identifyPhoto(file){
+  const btn = $('#f_photobtn'), note = $('#f_note');
+  if (!btn || !S.sheet || S.sheet.kind !== 'itemform') return;
+  const ticket = S.sheet, label = btn.textContent;
+  btn.textContent = 'Reading the box…'; btn.style.pointerEvents = 'none';
+  note.innerHTML = '<div class="note">Looking at your photo. This takes a few seconds.</div>';
+  const r = await callIdentify(file);
   if (S.sheet !== ticket) return;
+  let msg, cls = '';
+  if (r.msg) msg = r.msg;
+  else {
+    applyProduct(r.p, true);
+    if (r.g.details && !$('#f_notes').value.trim()) $('#f_notes').value = r.g.details;
+    renderSearch(); clearWeb();
+    cls = 'ok';
+    msg = `Identified from your photo${confText(r.g)}. Retail price is an AI estimate. Check, then save.`;
+    setTimeout(formStockSearch, 0);   // go find stock photos for what the AI saw
+  }
   note.innerHTML = `<div class="note ${cls}">${esc(msg)}</div>`;
-  btn.textContent = 'Identify from photo'; btn.style.pointerEvents = '';
+  btn.textContent = label; btn.style.pointerEvents = '';
+}
+
+/* ---------- Snap the box (Scan screen): one photo reads the code AND identifies the product ---------- */
+const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+async function snapBox(file){
+  const msg = $('#scanmsg'), btn = $('#snapbtn');
+  if (btn){ btn.textContent = 'Reading the box…'; btn.style.pointerEvents = 'none'; }
+  if (msg) msg.textContent = 'Looking at your photo. This takes a few seconds.';
+  const r = await callIdentify(file);
+  if (btn){ btn.textContent = 'Snap the box'; btn.style.pointerEvents = ''; }
+  if (r.msg){ if (msg) msg.textContent = r.msg; return; }
+  const codes = (r.g.codes_seen || []).map(c => String(c).trim().replace(/\s+/g, '')).filter(c => normCode(c).length >= 5);
+  // Already in inventory? Open it.
+  for (const c of codes){
+    const hit = [...S.items.values()].find(i => normCode(i.code) === normCode(c));
+    if (hit){ if (msg) msg.textContent = 'Found it: ' + (hit.name || hit.code); openItem(hit.id); return; }
+  }
+  // Prefer a store barcode number, else the longest code printed on the box.
+  const code = codes.find(c => /^\d{8,14}$/.test(c)) || codes.slice().sort((a, b) => b.length - a.length)[0] || '';
+  if (msg) msg.textContent = 'Identified: ' + r.p.title;
+  openItemForm(code ? { code, product: r.p, details: r.g.details, lookup: 'photo', conf: confText(r.g) }
+                    : { generate: true, product: r.p, details: r.g.details, lookup: 'photo', conf: confText(r.g) });
+}
+
+/* ---------- Google the factory code (search-code function) ---------- */
+let webTicket = 0;
+function clearWeb(){ webTicket++; const b = $('#f_web'); if (b) b.innerHTML = ''; }
+const cleanTitle = t => String(t || '')
+  .replace(/^amazon\.com\s*:\s*/i, '')
+  .replace(/\s*[|:–-]\s*(amazon(\.com)?|walmart(\.com)?|target|temu|ebay|wayfair|the home depot|home depot|lowe'?s|aliexpress|alibaba|overstock|kohl'?s|costco|sam'?s club)\b.*$/i, '')
+  .replace(/\s*:\s*(home & kitchen|everything else|tools & home improvement|sports & outdoors|office products|toys & games|patio, lawn & garden|furniture)\s*$/i, '')
+  .replace(/\s+/g, ' ').trim();
+async function webSearchCode(code){
+  const box = $('#f_web'); if (!box || !S.sheet || S.sheet.kind !== 'itemform') return;
+  const t = ++webTicket, ticket = S.sheet;
+  box.innerHTML = '<div class="note">Searching Google for this code…</div>';
+  let results = null, err = '';
+  try {
+    const { data, error } = await sb.functions.invoke('search-code', { body: { code } });
+    if (error){ try { err = (await error.context.json()).error || 'search_error'; } catch(x){ err = (error.context && error.context.status === 404) ? 'not_deployed' : 'network'; } }
+    else results = data && data.results;
+  } catch(e){ err = 'network'; }
+  if (t !== webTicket || S.sheet !== ticket || !box.isConnected) return;
+  if (err || !results){ box.innerHTML = err === 'not_deployed' || err === 'no_key' ? '' : `<div class="note">${esc(PHOTO_ERR[err] || "Couldn't search Google right now.")}</div>`; return; }
+  const good = results.filter(x => x.match);
+  if (!good.length){ box.innerHTML = '<div class="note">No store listings mention this code. Snap the box instead.</div>'; return; }
+  box.innerHTML = `<div class="muted" style="font-size:14px;margin-bottom:6px">Found on Google. Tap the one that matches:</div>
+    <div class="list">${good.map((x, i) => `<button type="button" class="li plain" data-webpick="${i}"><b style="white-space:normal">${esc(cleanTitle(x.title) || x.title)}</b><span></span><small>${esc(x.site)}</small></button>`).join('')}</div>`;
+  box._results = good;
+}
+function pickWeb(i){
+  const box = $('#f_web'); if (!box || !box._results || !S.sheet || S.sheet.kind !== 'itemform') return;
+  const x = box._results[i]; if (!x) return;
+  const name = cleanTitle(x.title) || x.title;
+  $('#f_name').value = name.slice(0, 160);
+  const p = { ...(S.sheet.product || {}), title: name.slice(0, 160), source: (S.sheet.product && S.sheet.product.source) || 'web' };
+  S.sheet.product = p; applyProduct(p, false);
+  box.innerHTML = `<div class="note ok">Name filled from ${esc(x.site)}. Finding photos…</div>`;
+  renderSearch();
+  formStockSearch();
 }
 
 function applyProduct(p, fill){
@@ -505,7 +583,7 @@ async function startScan(){
     msg.textContent = 'Hold the barcode inside the box.';
   }catch(e){
     await stopScan();
-    msg.textContent = 'Camera blocked. Allow camera for this app in iPhone Settings, or use Scan from photo.';
+    msg.textContent = 'Camera blocked. Allow camera for this app in iPhone Settings, or use Snap the box.';
   }
 }
 async function stopScan(){
@@ -719,6 +797,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'refresh'){ loadEverything(); return; }
   if (d.act === 'relookup'){ relookup(b); return; }
   if (d.act === 'stockform'){ formStockSearch(); return; }
+  if (d.webpick !== undefined){ pickWeb(+d.webpick); return; }
   if (d.act === 'nopic'){ const box = b.closest('#f_pics, #d_pics'); if (box) box.innerHTML = ''; return; }
   if (d.stockitem){
     const it = S.items.get(d.stockitem); if (!it) return;
@@ -773,6 +852,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'pf'){ S.pf = e.target.value; render(); return; }
   if (e.target.id === 'cam'){ const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) scanPhoto(f); }
   if (e.target.id === 'f_photo'){ const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) identifyPhoto(f); }
+  if (e.target.id === 'snapcam'){ const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) snapBox(f); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.sheet) closeSheet(); });
 
