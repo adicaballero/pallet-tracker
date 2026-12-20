@@ -90,6 +90,12 @@ Photo ID setup (once): `supabase/functions/identify-box/index.ts` is deployed as
 - **Snap the box** (Scan screen): one photo, no barcode scanning. The AI reads the codes printed on the box and identifies the product. If you already have that code, the item opens. If not, the new-item form opens filled in, with stock photos to pick from.
 - **Unknown factory code scanned:** the app Googles the exact code (Edge Function `search-code`, same `SERPER_API_KEY`, 1 credit per new code) and lists store listings that mention it. Tap one to fill the name. A big **Snap the box** button sits on top if nothing matches.
 
+### Pricing from Google Shopping
+
+- When you pick a Google result for a factory code, the app checks Google Shopping for that product and sets the retail range from real listings (middle 50%, with accessories and outliers dropped). Asking price is filled at your % of the low end.
+- **Check prices** on any item form does the same on demand, for example to replace the AI's photo estimate with real prices.
+- Edge Function `price-check`, same `SERPER_API_KEY`, 1 credit per check.
+
 ### Stock photos
 
 After **Identify from photo**, the app searches Google Images for the product and shows up to 8 thumbnails. Tap the one that matches. **Find stock photo** does the same any time, and **Change photo** on an item's page swaps it later. If a store blocks its full-size image, the app keeps Google's smaller copy instead.

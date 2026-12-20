@@ -202,8 +202,10 @@ function openItemForm(opts){
     <div class="row">
       ${unknown ? '' : '<label class="btn dark" for="f_photo" id="f_photobtn" style="text-align:center">Identify from photo</label>'}
       <button type="button" class="btn" data-act="stockform">Find stock photo</button>
+      <button type="button" class="btn" data-act="pricecheck">Check prices</button>
     </div>
     <input id="f_photo" type="file" accept="image/*" capture="environment" hidden>
+    <div id="f_pc"></div>
     <div id="f_pics"></div>
     <div id="f_search" class="links"></div>
     <div class="row" style="align-items:flex-end"><label class="field" style="flex:3 1 180px"><span>Barcode</span><input id="f_code" value="${esc(code)}" ${opts.generate ? 'placeholder="Made automatically for this pallet"' : ''} autocomplete="off"></label>
@@ -400,9 +402,37 @@ function pickWeb(i){
   $('#f_name').value = name.slice(0, 160);
   const p = { ...(S.sheet.product || {}), title: name.slice(0, 160), source: (S.sheet.product && S.sheet.product.source) || 'web' };
   S.sheet.product = p; applyProduct(p, false);
-  box.innerHTML = `<div class="note ok">Name filled from ${esc(x.site)}. Finding photos…</div>`;
+  box.innerHTML = `<div class="note ok">Name filled from ${esc(x.site)}. Checking prices and finding photos…</div>`;
   renderSearch();
+  priceCheck(true);
   formStockSearch();
+}
+
+/* ---------- Google Shopping price check (price-check function) ---------- */
+let priceTicket = 0;
+async function priceCheck(auto){
+  const box = $('#f_pc'); if (!box || !S.sheet || S.sheet.kind !== 'itemform') return;
+  const name = $('#f_name').value.trim(), brand = $('#f_brand').value.trim();
+  if (name.length < 3){ box.innerHTML = '<div class="note">Add a name first, then check prices.</div>'; return; }
+  const q = [brand && !name.toLowerCase().includes(brand.toLowerCase()) ? brand : '', name].filter(Boolean).join(' ');
+  const t = ++priceTicket, ticket = S.sheet;
+  box.innerHTML = '<div class="note">Checking Google Shopping prices…</div>';
+  let d = null, err = '';
+  try {
+    const { data, error } = await sb.functions.invoke('price-check', { body: { q } });
+    if (error){ try { err = (await error.context.json()).error || 'search_error'; } catch(x){ err = (error.context && error.context.status === 404) ? 'not_deployed' : 'network'; } }
+    else d = data;
+  } catch(e){ err = 'network'; }
+  if (t !== priceTicket || S.sheet !== ticket || !box.isConnected) return;
+  if (err || !d){ box.innerHTML = `<div class="note">${esc(err === 'not_deployed' ? "Price check isn't set up yet in Supabase." : (PHOTO_ERR[err] || "Couldn't check prices right now."))}</div>`; return; }
+  if (!d.count){ box.innerHTML = '<div class="note">No Google Shopping prices for that name. Try a shorter, more general name and tap Check prices again.</div>'; return; }
+  const p = { ...(S.sheet.product || { title: name, brand: brand || null, source: 'web' }), retail_low: d.low, retail_high: d.high, price_src: 'shopping' };
+  if (!p.title) p.title = name;
+  S.sheet.product = p; applyProduct(p, false);
+  const sp = suggestPrice(p), priceEl = $('#f_price');
+  if (sp && (!auto || !priceEl.value)) priceEl.value = sp;
+  box.innerHTML = `<div class="note ok">Google Shopping, ${d.count} listing${d.count === 1 ? '' : 's'}: typical ${money0(d.low)} to ${money0(d.high)}, middle ${money0(d.median)}. Asking price set to ${money0(sp)} (${pct()}% of the low end).</div>
+    ${(d.offers || []).length ? `<div class="links" style="margin-top:6px">${d.offers.slice(0, 4).map(o => o.link ? `<a href="${esc(o.link)}" target="_blank" rel="noopener">${esc(o.store || 'Store')} ${money0(o.price)}</a>` : `<span class="muted">${esc(o.store)} ${money0(o.price)}</span>`).join('')}</div>` : ''}`;
 }
 
 function applyProduct(p, fill){
@@ -411,7 +441,7 @@ function applyProduct(p, fill){
   const box = $('#f_prod'); if (!box) return;
   if (!p){ box.innerHTML = ''; return; }
   const img = safeImg(p.image_url), rt = retailText(p.retail_low, p.retail_high), sp = suggestPrice(p);
-  box.innerHTML = `<div class="prod">${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" data-hide="1">` : '<div class="th" style="width:72px;height:72px"></div>'}<div><b>${esc(p.title || '')}</b>${p.brand ? `<small>${esc(p.brand)}</small>` : ''}${rt ? `<small>${p.source === 'photo' ? 'Est. retail' : 'Retail'} ${esc(rt)}${sp ? ` · suggested ${money0(sp)} (${pct()}%)` : ''}</small>` : ''}</div></div>`;
+  box.innerHTML = `<div class="prod">${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" data-hide="1">` : '<div class="th" style="width:72px;height:72px"></div>'}<div><b>${esc(p.title || '')}</b>${p.brand ? `<small>${esc(p.brand)}</small>` : ''}${rt ? `<small>${p.price_src === 'shopping' ? 'Google Shopping' : p.source === 'photo' ? 'Est. retail' : 'Retail'} ${esc(rt)}${sp ? ` · suggested ${money0(sp)} (${pct()}%)` : ''}</small>` : ''}</div></div>`;
   if (fill){
     if (!$('#f_name').value.trim() && p.title) $('#f_name').value = p.title;
     if (!$('#f_brand').value.trim() && p.brand) $('#f_brand').value = p.brand;
@@ -797,6 +827,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'refresh'){ loadEverything(); return; }
   if (d.act === 'relookup'){ relookup(b); return; }
   if (d.act === 'stockform'){ formStockSearch(); return; }
+  if (d.act === 'pricecheck'){ priceCheck(false); return; }
   if (d.webpick !== undefined){ pickWeb(+d.webpick); return; }
   if (d.act === 'nopic'){ const box = b.closest('#f_pics, #d_pics'); if (box) box.innerHTML = ''; return; }
   if (d.stockitem){
